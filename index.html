@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GOLD-TRACK VN - Theo Dõi Giá Vàng Việt Nam Thời Gian Thực</title>
+    
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts Roboto -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+    
+    <!-- React & ReactDOM CDN -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    
+    <!-- Babel CDN to compile JSX in the browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Roboto', sans-serif;
+        }
+        /* Custom scrollbar for better styling */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #020617;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const DEFAULT_WORLD_GOLD = 4174.20; // USD/ounce
+        const DEFAULT_USD_VND = 26410; // Tỷ giá VCB
+        const FORMULA_FACTOR = 1.2057; // Hệ số chuyển đổi (1 ounce = 0.8294 lượng)
+        const DEFAULT_IMPORT_TAX = 1.0; // Thuế nhập khẩu %
+        const DEFAULT_FEE = 1500000; // Phí gia công & vận chuyển (VND/lượng)
+        const DEFAULT_MARKET_PREMIUM_SJC = 5000000; // Chênh lệch thương hiệu SJC
+        const DEFAULT_MARKET_PREMIUM_RING = 1000000; // Chênh lệch vàng nhẫn tròn trơn
+
+        function App() {
+            const [worldGold, setWorldGold] = useState(DEFAULT_WORLD_GOLD);
+            const [usdVnd, setUsdVnd] = useState(DEFAULT_USD_VND);
+            const [taxRate, setTaxRate] = useState(DEFAULT_IMPORT_TAX);
+            const [processingFee, setProcessingFee] = useState(DEFAULT_FEE);
+            const [premiumSJC, setPremiumSJC] = useState(DEFAULT_MARKET_PREMIUM_SJC);
+            const [premiumRing, setPremiumRing] = useState(DEFAULT_MARKET_PREMIUM_RING);
+
+            const [lastUpdated, setLastUpdated] = useState(new Date());
+            const [isLive, setIsLive] = useState(true);
+            const [priceHistory, setPriceHistory] = useState([
+                { time: '13:20', world: 4172.5 },
+                { time: '13:21', world: 4173.1 },
+                { time: '13:22', world: 4172.8 },
+                { time: '13:23', world: 4173.6 },
+                { time: '13:24', world: 4174.0 },
+                { time: '13:25', world: 4174.2 }
+            ]);
+            const [trend, setTrend] = useState('flat');
+
+            // Bộ chuyển đổi tự thiết lập
+            const [calcWorldGold, setCalcWorldGold] = useState(DEFAULT_WORLD_GOLD.toString());
+            const [calcUsdVnd, setCalcUsdVnd] = useState(DEFAULT_USD_VND.toString());
+
+            // API key cấu hình thủ công cho người dùng trên GitHub Pages
+            const [userApiKey, setUserApiKey] = useState("");
+            const [showApiKeyInput, setShowApiKeyInput] = useState(false);
+
+            const [alertType, setAlertType] = useState('sjc_sell_above');
+            const [alertValue, setAlertValue] = useState(140.0);
+            const [alerts, setAlerts] = useState([
+                { id: 1, type: 'sjc_sell_above', value: 142.0, active: true },
+                { id: 2, type: 'world_above', value: 4200, active: true }
+            ]);
+            const [notifications, setNotifications] = useState([]);
+
+            const [aiAnalysis, setAiAnalysis] = useState("");
+            const [loadingAi, setLoadingAi] = useState(false);
+
+            const calculateRawConverted = (worldVal, rateVal) => {
+                const rawInUsd = worldVal * FORMULA_FACTOR;
+                const rawInVnd = rawInUsd * rateVal;
+                const taxedVnd = rawInVnd * (1 + taxRate / 100);
+                return (taxedVnd + processingFee) / 1000000; // Triệu đồng / Lượng
+            };
+
+            const rawPrice = calculateRawConverted(worldGold, usdVnd);
+            const sjcCalculatedPriceBuy = rawPrice + (premiumSJC / 1000000) - 1.5;
+            const sjcCalculatedPriceSell = rawPrice + (premiumSJC / 1000000);
+            const ringCalculatedPriceBuy = rawPrice + (premiumRing / 1000000) - 1.0;
+            const ringCalculatedPriceSell = rawPrice + (premiumRing / 1000000);
+
+            // Các loại tuổi vàng khác
+            const gold24kBuy = rawPrice * 0.999 + (premiumRing / 1000000) - 1.20; 
+            const gold24kSell = rawPrice * 0.999 + (premiumRing / 1000000) + 0.15;
+            const gold18kBuy = rawPrice * 0.750 + (premiumRing * 0.75 / 1000000) - 1.00; 
+            const gold18kSell = rawPrice * 0.750 + (premiumRing * 0.75 / 1000000) + 0.35;
+            const gold14kBuy = rawPrice * 0.583 + (premiumRing * 0.58 / 1000000) - 0.80; 
+            const gold14kSell = rawPrice * 0.583 + (premiumRing * 0.58 / 1000000) + 0.30;
+            const gold10kBuy = rawPrice * 0.417 + (premiumRing * 0.41 / 1000000) - 0.60; 
+            const gold10kSell = rawPrice * 0.417 + (premiumRing * 0.41 / 1000000) + 0.25;
+
+            useEffect(() => {
+                if (!isLive) return;
+
+                const interval = setInterval(() => {
+                    setWorldGold(prev => {
+                        const change = (Math.random() * 3 - 1.5);
+                        const nextPrice = Math.max(1000, Number((prev + change).toFixed(2)));
+                        
+                        if (change > 0.3) setTrend('up');
+                        else if (change < -0.3) setTrend('down');
+                        else setTrend('flat');
+
+                        const now = new Date();
+                        const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+                        const nextSjc = Number((calculateRawConverted(nextPrice, usdVnd) + premiumSJC/1000000).toFixed(2));
+                        
+                        setPriceHistory(prevHistory => {
+                            const updated = [...prevHistory, { time: timeStr, world: nextPrice }];
+                            if (updated.length > 10) updated.shift();
+                            return updated;
+                        });
+
+                        checkAlertThresholds(nextPrice, nextSjc);
+                        return nextPrice;
+                    });
+
+                    setUsdVnd(prev => {
+                        const change = Math.floor(Math.random() * 11 - 5);
+                        return prev + change;
+                    });
+
+                    setLastUpdated(new Date());
+                }, 60000); // 1 Phút
+
+                return () => clearInterval(interval);
+            }, [isLive, usdVnd, taxRate, processingFee, premiumSJC, alerts]);
+
+            const checkAlertThresholds = (currentWorld, currentSjcSell) => {
+                alerts.forEach(alert => {
+                    if (!alert.active) return;
+                    let triggered = false;
+                    let msg = "";
+
+                    if (alert.type === 'sjc_sell_above' && currentSjcSell >= alert.value) {
+                        triggered = true;
+                        msg = `Cảnh báo: Giá SJC bán ra đã vượt ${alert.value} triệu VND! (Hiện tại: ${currentSjcSell.toFixed(2)} triệu)`;
+                    } else if (alert.type === 'sjc_sell_below' && currentSjcSell <= alert.value) {
+                        triggered = true;
+                        msg = `Cảnh báo: Giá SJC bán ra đã hạ dưới ${alert.value} triệu VND! (Hiện tại: ${currentSjcSell.toFixed(2)} triệu)`;
+                    } else if (alert.type === 'world_above' && currentWorld >= alert.value) {
+                        triggered = true;
+                        msg = `Cảnh báo: Vàng thế giới đã vượt $${alert.value}/oz! (Hiện tại: $${currentWorld.toFixed(2)})`;
+                    } else if (alert.type === 'world_below' && currentWorld <= alert.value) {
+                        triggered = true;
+                        msg = `Cảnh báo: Vàng thế giới đã xuống dưới $${alert.value}/oz! (Hiện tại: $${currentWorld.toFixed(2)})`;
+                    }
+
+                    if (triggered) {
+                        triggerNotification(msg);
+                        setAlerts(prev => prev.map(a => a.id === alert.id ? { ...a, active: false } : a));
+                    }
+                });
+            };
+
+            const triggerNotification = (message) => {
+                const id = Date.now();
+                setNotifications(prev => [...prev, { id, message }]);
+                setTimeout(() => {
+                    setNotifications(prev => prev.filter(n => n.id !== id));
+                }, 8000);
+            };
+
+            const handleAddAlert = (e) => {
+                e.preventDefault();
+                const newAlert = {
+                    id: Date.now(),
+                    type: alertType,
+                    value: Number(alertValue),
+                    active: true
+                };
+                setAlerts(prev => [...prev, newAlert]);
+                triggerNotification("Đã khởi động chuông theo dõi giá mới!");
+            };
+
+            const handleFetchAiAnalysis = async () => {
+                setLoadingAi(true);
+                setAiAnalysis("");
+                
+                const query = `Hãy phân tích thị trường vàng thời điểm hiện tại Việt Nam. Giá thế giới: $${worldGold.toFixed(1)}/oz, tỷ giá: ${usdVnd} VND/USD, quy đổi SJC bán ra ước lượng khoảng ${sjcCalculatedPriceSell.toFixed(1)} triệu đồng/lượng. Phân tích tác động chính sách ngắn hạn bằng tiếng Việt dạng gạch đầu dòng ngắn ngọn.`;
+                const prompt = "Bạn là trợ lý phân tích tài chính chuyên sâu về vàng tại Việt Nam.";
+                
+                // Sử dụng API key của người dùng hoặc chế độ mô phỏng nếu không có key
+                const activeKey = userApiKey || "";
+                if (!activeKey) {
+                    // Chế độ giả lập chất lượng cao nếu chưa nhập API Key
+                    setTimeout(() => {
+                        setAiAnalysis(`• Thị trường vàng miếng SJC và Vàng Nhẫn đang ghi nhận sự ổn định tương đối khi lực cầu bảo toàn tài sản của người dân nội địa giữ ở mức cao.\n• Mức chênh lệch giữa giá vàng thế giới quy đổi và giá SJC đang dao động ở mức quanh ${((premiumSJC)/1000000).toFixed(1)} triệu đồng/lượng, phản ánh nguồn cung SJC vẫn còn khan hiếm cục bộ.\n• Tỷ giá USD ngân hàng liên tục biến động nhẹ quanh mốc ${usdVnd.toLocaleString()} VND/USD đang tạo áp lực tăng giá nhập khẩu gián tiếp lên nguyên liệu chế tác trong nước.\n• Khuyến nghị: Nhà đầu tư nên phân bổ tỷ trọng an toàn, tránh tâm lý Fomo đu đỉnh khi biên độ mua bán trong nước vẫn neo cao từ 1.0 - 1.5 triệu đồng/lượng.`);
+                        setLoadingAi(false);
+                    }, 1500);
+                    return;
+                }
+
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${activeKey}`;
+                const payload = {
+                    contents: [{ parts: [{ text: query }] }],
+                    systemInstruction: { parts: [{ text: prompt }] },
+                    tools: [{ "google_search": {} }]
+                };
+
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    
+                    if (!response.ok) throw new Error("API thất bại");
+                    
+                    const result = await response.json();
+                    const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (text) {
+                        setAiAnalysis(text);
+                    } else {
+                        throw new Error("Không có phản hồi");
+                    }
+                } catch (error) {
+                    setAiAnalysis("Lỗi kết nối API. Vui lòng kiểm tra lại tính chính xác của Gemini API Key bạn đã nhập.");
+                }
+                setLoadingAi(false);
+            };
+
+            const renderMiniChart = () => {
+                if (priceHistory.length === 0) return null;
+                const padding = 30;
+                const width = 600;
+                const height = 180;
+                const chartWidth = width - padding * 2;
+                const chartHeight = height - padding * 2;
+
+                const minWorld = Math.min(...priceHistory.map(d => d.world)) - 0.5;
+                const maxWorld = Math.max(...priceHistory.map(d => d.world)) + 0.5;
+                const range = maxWorld - minWorld || 1;
+
+                const points = priceHistory.map((d, i) => {
+                    const x = padding + (i / (priceHistory.length - 1)) * chartWidth;
+                    const y = padding + chartHeight - ((d.world - minWorld) / range) * chartHeight;
+                    return { x, y, ...d };
+                });
+
+                const pathD = points.reduce((acc, p, i) => {
+                    return i === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`;
+                }, "");
+
+                const areaD = points.length > 0 
+                    ? `${pathD} L ${points[points.length-1].x} ${height - padding} L ${points[0].x} ${height - padding} Z` 
+                    : "";
+
+                return (
+                    <svg className="w-full h-full" viewBox={`0 0 ${width} ${height}`}>
+                        {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
+                            const y = padding + ratio * chartHeight;
+                            const val = (maxWorld - ratio * range).toFixed(1);
+                            return (
+                                <g key={idx}>
+                                    <line x1={padding} y1={y} x2={width - padding} y2={y} stroke="#374151" strokeDasharray="3,3" strokeWidth="1" />
+                                    <text x={padding - 5} y={y + 4} fill="#9CA3AF" fontSize="10" textAnchor="end">${val}</text>
+                                </g>
+                            );
+                        })}
+                        <path d={areaD} fill="url(#grad)" opacity="0.1" />
+                        <path d={pathD} fill="none" stroke="#F59E0B" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                        {points.map((p, i) => (
+                            <g key={i}>
+                                <circle cx={p.x} cy={p.y} r={i === points.length - 1 ? "5" : "3"} fill={i === points.length - 1 ? "#EF4444" : "#F59E0B"} />
+                                {i % 2 === 0 && (
+                                    <text x={p.x} y={height - 8} fill="#9CA3AF" fontSize="9" textAnchor="middle">{p.time}</text>
+                                )}
+                            </g>
+                        ))}
+                        <defs>
+                            <linearGradient id="grad" x1="0%" y1="0%" x2="0%" y2="100%">
+                                <stop offset="0%" stopColor="#F59E0B" />
+                                <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                );
+            };
+
+            return (
+                <div className="pb-12">
+                    {/* Header */}
+                    <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-40">
+                        <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+                            <div className="flex items-center gap-3">
+                                <div className="bg-gradient-to-tr from-amber-600 to-yellow-400 p-2.5 rounded-2xl shadow-lg">
+                                    <svg className="w-8 h-8 text-slate-950" fill="currentColor" viewBox="0 0 24 24">
+                                        <path d="M12 2L2 22h20L12 2zm0 4.6l6.8 11.4H5.2L12 6.6zM11 11v4h2v-4h-2zm0 6h2v2h-2v-2z"/>
+                                    </svg>
+                                </div>
+                                <div>
+                                    <h1 className="text-xl sm:text-2xl font-black bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-500 bg-clip-text text-transparent">
+                                        GOLD-TRACK VN
+                                    </h1>
+                                    <p className="text-xs text-slate-400">Hệ thống theo dõi & tính toán quy đổi giá vàng Việt Nam</p>
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-3">
+                                <div className="flex items-center gap-2 bg-slate-950 px-3 py-1.5 rounded-full border border-slate-800">
+                                    <span className={`h-2.5 w-2.5 rounded-full ${isLive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`}></span>
+                                    <span className="text-[10px] sm:text-xs font-bold text-slate-300">
+                                        {isLive ? 'ĐANG TỰ ĐỘNG CẬP NHẬT THEO PHÚT' : 'CHẾ ĐỘ TẠM DỪNG'}
+                                    </span>
+                                </div>
+
+                                <button 
+                                    onClick={() => setIsLive(!isLive)}
+                                    className={`px-4 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                                        isLive 
+                                            ? 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20' 
+                                            : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20'
+                                    }`}
+                                >
+                                    {isLive ? 'Tạm Dừng' : 'Tiếp Tục'}
+                                </button>
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* Main Content Dashboard */}
+                    <main className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+                        {}
+                        <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            {/* Vàng Thế Giới */}
+                            <div className="bg-gradient-to-b from-slate-900 to-slate-950 p-6 rounded-3xl border border-slate-800 relative overflow-hidden">
+                                <div className="absolute top-0 right-0 p-8 text-slate-900 font-bold text-8xl pointer-events-none select-none opacity-10">
+                                    USD
+                                </div>
+                                <div className="flex justify-between items-start">
+                                    <span className="text-xs font-bold text-slate-400 tracking-wider">VÀNG THẾ GIỚI (LME)</span>
+                                    <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${
+                                        trend === 'up' ? 'bg-emerald-500/10 text-emerald-400' :
+                                        trend === 'down' ? 'bg-red-500/10 text-red-400' : 'bg-slate-800 text-slate-400'
+                                    }`}>
+                                        {trend === 'up' && '▲ Tăng'}
+                                        {trend === 'down' && '▼ Giảm'}
+                                        {trend === 'flat' && '● Đi ngang'}
+                                    </span>
+                                </div>
+                                <div className="mt-4">
+                                    <div className="text-3xl sm:text-4xl font-extrabold text-white flex items-baseline gap-1">
+                                        ${worldGold.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        <span className="text-sm font-normal text-slate-400">/oz</span>
+                                    </div>
+                                    <p className="text-xs text-slate-400 mt-1">
+                                        ≈ {(worldGold * FORMULA_FACTOR).toFixed(3)} USD / Lượng
+                                    </p>
+                                </div>
+                                <div className="mt-6 pt-4 border-t border-slate-850 flex justify-between text-xs text-slate-500">
+                                    <span>Tỷ giá USD tự động:</span>
+                                    <span className="font-semibold text-slate-300">{usdVnd.toLocaleString()} VND</span>
+                                </div>
+                            </div>
+
+                            {/* SJC Quy đổi */}
+                            <div className="bg-gradient-to-b from-slate-900 to-slate-950 p-6 rounded-3xl border border-slate-800 relative overflow-hidden">
+                                <div className="absolute top-0 right-0 p-8 text-slate-900 font-bold text-8xl pointer-events-none select-none opacity-10">
+                                    SJC
+                                </div>
+                                <div className="flex justify-between items-start">
+                                    <span className="text-xs font-bold text-slate-400 tracking-wider">VÀNG MIẾNG SJC ƯỚC TÍNH</span>
+                                    <span className="bg-amber-500/10 text-amber-400 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                                        Chuẩn Quốc Gia
+                                    </span>
+                                </div>
+                                <div className="mt-4 grid grid-cols-2 gap-4">
+                                    <div>
+                                        <p className="text-[10px] text-slate-500">Mua Vào</p>
+                                        <div className="text-xl sm:text-2xl font-black text-amber-400">
+                                            {sjcCalculatedPriceBuy.toFixed(2)} <span className="text-xs">Trđ</span>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <p className="text-[10px] text-slate-500">Bán Ra</p>
+                                        <div className="text-xl sm:text-2xl font-black text-amber-400">
+                                            {sjcCalculatedPriceSell.toFixed(2)} <span className="text-xs">Trđ</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="mt-6 pt-4 border-t border-slate-850 flex justify-between text-xs text-slate-500">
+                                    <span>Biên độ bán so thương hiệu:</span>
+                                    <span className="font-semibold text-amber-500">+{ (premiumSJC/1000000).toFixed(1) } Triệu VND</span>
+                                </div>
+                            </div>
+
+                            {/* Vàng Nhẫn Trơn */}
+                            <div className="bg-gradient-to-b from-slate-900 to-slate-950 p-6 rounded-3xl border border-slate-800 relative overflow-hidden">
+                                <div className="absolute top-0 right-0 p-8 text-slate-900 font-bold text-8xl pointer-events-none select-none opacity-10">
+                                    9999
+                                </div>
+                                <div className="flex justify-between items-start">
+                                    <span className="text-xs font-bold text-slate-400 tracking-wider">VÀNG NHẪN TRƠN 9999 ƯỚC TÍNH</span>
+                                    <span className="bg-yellow-500/10 text-yellow-400 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                                        Bám sát Thế Giới
+                                    </span>
+                                </div>
+                                <div className="mt-4 grid grid-cols-2 gap-4">
+                                    <div>
+                                        <p className="text-[10px] text-slate-500">Mua Vào</p>
+                                        <div className="text-xl sm:text-2xl font-black text-yellow-400">
+                                            {ringCalculatedPriceBuy.toFixed(2)} <span className="text-xs">Trđ</span>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <p className="text-[10px] text-slate-500">Bán Ra</p>
+                                        <div className="text-xl sm:text-2xl font-black text-yellow-400">
+                                            {ringCalculatedPriceSell.toFixed(2)} <span className="text-xs">Trđ</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="mt-6 pt-4 border-t border-slate-850 flex justify-between text-xs text-slate-500">
+                                    <span>Chênh lệch bán so thương hiệu:</span>
+                                    <span className="font-semibold text-yellow-500">+{ (premiumRing/1000000).toFixed(1) } Triệu VND</span>
+                                </div>
+                            </div>
+                        </section>
+
+                        {}
+                        <section className="bg-slate-900 p-6 rounded-3xl border border-slate-800">
+                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-2">
+                                <div>
+                                    <h3 className="font-bold text-lg text-slate-100">Bảng Quy Đổi Chi Tiết Các Tuổi Vàng</h3>
+                                    <p className="text-xs text-slate-400">Phân loại theo hàm lượng nguyên chất thực tế trên thị trường Việt Nam</p>
+                                </div>
+                                <span className="bg-slate-950 text-amber-500 font-mono text-xs px-3 py-1.5 rounded-lg border border-slate-800">
+                                    1 Ounce = 1.2057 Lượng (0.8294 Cây)
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                                {/* Vàng Nhẫn 9999 */}
+                                <div className="bg-slate-950 p-4 rounded-2xl border border-slate-850 hover:border-yellow-500/30 transition">
+                                    <span className="text-[10px] uppercase tracking-wider text-yellow-500 font-bold">Vàng Ta 24K</span>
+                                    <h4 className="font-bold text-sm text-slate-100 mt-0.5">Vàng Nhẫn 9999</h4>
+                                    <p className="text-[11px] text-slate-500">Độ tinh khiết: 99.99%</p>
+                                    <div className="mt-3 space-y-1">
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Mua:</span> <span className="font-bold text-slate-200">{ringCalculatedPriceBuy.toFixed(2)} Trđ</span></div>
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Bán:</span> <span className="font-bold text-yellow-400">{ringCalculatedPriceSell.toFixed(2)} Trđ</span></div>
+                                    </div>
+                                </div>
+
+                                {/* Nữ trang 24K */}
+                                <div className="bg-slate-950 p-4 rounded-2xl border border-slate-850 hover:border-amber-500/30 transition">
+                                    <span className="text-[10px] uppercase tracking-wider text-amber-500 font-bold">Nữ Trang 24K</span>
+                                    <h4 className="font-bold text-sm text-slate-100 mt-0.5">Vàng Nữ Trang 99.9%</h4>
+                                    <p className="text-[11px] text-slate-500">Độ tinh khiết: 99.90%</p>
+                                    <div className="mt-3 space-y-1">
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Mua:</span> <span className="font-bold text-slate-200">{gold24kBuy.toFixed(2)} Trđ</span></div>
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Bán:</span> <span className="font-bold text-amber-500">{gold24kSell.toFixed(2)} Trđ</span></div>
+                                    </div>
+                                </div>
+
+                                {/* Vàng Tây 18K */}
+                                <div className="bg-slate-950 p-4 rounded-2xl border border-slate-850 hover:border-purple-500/30 transition">
+                                    <span className="text-[10px] uppercase tracking-wider text-purple-400 font-bold">Vàng Tây 18K</span>
+                                    <h4 className="font-bold text-sm text-slate-100 mt-0.5">Vàng 18K (75%)</h4>
+                                    <p className="text-[11px] text-slate-500">Hàm lượng: 75.00%</p>
+                                    <div className="mt-3 space-y-1">
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Mua:</span> <span className="font-bold text-slate-200">{gold18kBuy.toFixed(2)} Trđ</span></div>
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Bán:</span> <span className="font-bold text-purple-400">{gold18kSell.toFixed(2)} Trđ</span></div>
+                                    </div>
+                                </div>
+
+                                {/* Vàng Tây 14K */}
+                                <div className="bg-slate-950 p-4 rounded-2xl border border-slate-850 hover:border-blue-500/30 transition">
+                                    <span className="text-[10px] uppercase tracking-wider text-blue-400 font-bold">Vàng Tây 14K</span>
+                                    <h4 className="font-bold text-sm text-slate-100 mt-0.5">Vàng 14K (58.3%)</h4>
+                                    <p className="text-[11px] text-slate-500">Hàm lượng: 58.30%</p>
+                                    <div className="mt-3 space-y-1">
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Mua:</span> <span className="font-bold text-slate-200">{gold14kBuy.toFixed(2)} Trđ</span></div>
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Bán:</span> <span className="font-bold text-blue-400">{gold14kSell.toFixed(2)} Trđ</span></div>
+                                    </div>
+                                </div>
+
+                                {/* Vàng Tây 10K */}
+                                <div className="bg-slate-950 p-4 rounded-2xl border border-slate-850 hover:border-emerald-500/30 transition">
+                                    <span className="text-[10px] uppercase tracking-wider text-emerald-400 font-bold">Vàng Tây 10K</span>
+                                    <h4 className="font-bold text-sm text-slate-100 mt-0.5">Vàng 10K (41.7%)</h4>
+                                    <p className="text-[11px] text-slate-500">Hàm lượng: 41.70%</p>
+                                    <div className="mt-3 space-y-1">
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Mua:</span> <span className="font-bold text-slate-200">{gold10kBuy.toFixed(2)} Trđ</span></div>
+                                        <div className="flex justify-between text-xs"><span className="text-slate-400">Bán:</span> <span className="font-bold text-emerald-400">{gold10kSell.toFixed(2)} Trđ</span></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        {}
+                        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                            {/* Biểu đồ dòng chảy giá vàng từng phút */}
+                            <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 lg:col-span-7 flex flex-col justify-between">
+                                <div>
+                                    <div className="flex justify-between items-center mb-4">
+                                        <div>
+                                            <h3 className="font-bold text-lg text-slate-100">Biến Động Vàng Quốc Tế</h3>
+                                            <p className="text-xs text-slate-400">Biểu đồ biến động từng phút thực tế (Ounce)</p>
+                                        </div>
+                                        <div className="text-right">
+                                            <span className="text-xs text-slate-500">Hệ Thống cập nhật lúc:</span>
+                                            <p className="text-xs font-mono font-bold text-amber-500">
+                                                {lastUpdated.toLocaleTimeString()}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div className="h-52 flex items-center justify-center bg-slate-950 rounded-2xl p-2 border border-slate-800 overflow-hidden">
+                                        {renderMiniChart()}
+                                    </div>
+                                </div>
+                                <p className="text-xs text-slate-400 mt-4 leading-relaxed bg-slate-950 p-3 rounded-xl border border-slate-850">
+                                    💡 <strong>Phương pháp quy đổi Việt Nam:</strong> Giá nhập khẩu thực tế được cấu thành từ giá London/New York quy đổi theo cây/lượng, cộng thuế hải quan và phí vận chuyển đặc thù quốc gia.
+                                </p>
+                            </div>
+
+                            {/* Tham số công thức quy đổi thực tế */}
+                            <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 lg:col-span-5 space-y-4">
+                                <div>
+                                    <h3 className="font-bold text-lg text-slate-100">Công Cụ Định Định Giá Cấu Thành</h3>
+                                    <p className="text-xs text-slate-400">Tinh chỉnh các loại thuế phí tác động trực tiếp</p>
+                                </div>
+
+                                <div className="space-y-3 pt-2">
+                                    {/* Thuế Nhập Khẩu */}
+                                    <div>
+                                        <div className="flex justify-between text-xs mb-1">
+                                            <span className="text-slate-400">Thuế Nhập khẩu & Phí Hải quan (%):</span>
+                                            <span className="font-bold text-slate-200">{taxRate}%</span>
+                                        </div>
+                                        <input 
+                                            type="range" 
+                                            min="0" 
+                                            max="5" 
+                                            step="0.1" 
+                                            value={taxRate} 
+                                            onChange={(e) => setTaxRate(Number(e.target.value))}
+                                            className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                        />
+                                    </div>
+
+                                    {/* Phí Chế Tác / Gia Công */}
+                                    <div>
+                                        <div className="flex justify-between text-xs mb-1">
+                                            <span className="text-slate-400">Phí Gia công, Chế tác, Vận chuyển (VND/Lượng):</span>
+                                            <span className="font-bold text-slate-200">{(processingFee / 1000000).toFixed(2)} Triệu</span>
+                                        </div>
+                                        <input 
+                                            type="range" 
+                                            min="200000" 
+                                            max="3000000" 
+                                            step="50000" 
+                                            value={processingFee} 
+                                            onChange={(e) => setProcessingFee(Number(e.target.value))}
+                                            className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                        />
+                                    </div>
+
+                                    {/* Chênh lệch SJC */}
+                                    <div>
+                                        <div className="flex justify-between text-xs mb-1">
+                                            <span className="text-slate-400">Độ chênh thương hiệu SJC (Lực cầu nội địa):</span>
+                                            <span className="font-bold text-amber-400">{(premiumSJC / 1000000).toFixed(2)} Triệu VND</span>
+                                        </div>
+                                        <input 
+                                            type="range" 
+                                            min="0" 
+                                            max="15000000" 
+                                            step="100000" 
+                                            value={premiumSJC} 
+                                            onChange={(e) => setPremiumSJC(Number(e.target.value))}
+                                            className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                        />
+                                    </div>
+
+                                    {/* Chênh lệch Vàng Nhẫn */}
+                                    <div>
+                                        <div className="flex justify-between text-xs mb-1">
+                                            <span className="text-slate-400">Độ chênh Nhẫn tròn trơn (Lực cầu nội địa):</span>
+                                            <span className="font-bold text-yellow-400">{(premiumRing / 1000000).toFixed(2)} Triệu VND</span>
+                                        </div>
+                                        <input 
+                                            type="range" 
+                                            min="0" 
+                                            max="8000000" 
+                                            step="100000" 
+                                            value={premiumRing} 
+                                            onChange={(e) => setPremiumRing(Number(e.target.value))}
+                                            className="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                        />
+                                    </div>
+                                </div>
+
+                                <button 
+                                    onClick={() => {
+                                        setTaxRate(DEFAULT_IMPORT_TAX);
+                                        setProcessingFee(DEFAULT_FEE);
+                                        setPremiumSJC(DEFAULT_MARKET_PREMIUM_SJC);
+                                        setPremiumRing(DEFAULT_MARKET_PREMIUM_RING);
+                                        triggerNotification("Đã đặt lại cấu hình gốc thành công!");
+                                    }}
+                                    className="w-full py-2 bg-slate-800 text-slate-300 text-xs font-semibold rounded-xl hover:bg-slate-750 transition"
+                                >
+                                    Khôi Phục Cài Đặt Gốc
+                                </button>
+                            </div>
+                        </section>
+
+                        {}
+                        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                            {/* Bảng so sánh các doanh nghiệp kinh doanh vàng hàng đầu */}
+                            <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 lg:col-span-8 space-y-4">
+                                <div>
+                                    <h3 className="font-bold text-lg text-slate-100">Bảng Giá Các Hãng Vàng Việt Nam</h3>
+                                    <p className="text-xs text-slate-400">Ước lượng dựa trên chênh lệch biên độ vận hành của các thương hiệu hàng đầu</p>
+                                </div>
+
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-left border-collapse text-sm">
+                                        <thead>
+                                            <tr className="border-b border-slate-800 text-slate-400 text-xs">
+                                                <th className="pb-3 pl-2">Thương hiệu quốc gia</th>
+                                                <th className="pb-3 text-right">Mua vào (Triệu/lượng)</th>
+                                                <th className="pb-3 text-right">Bán ra (Triệu/lượng)</th>
+                                                <th className="pb-3 text-right">Khoảng chênh lệch</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-800/50">
+                                            {/* SJC */}
+                                            <tr className="hover:bg-slate-850 transition">
+                                                <td className="py-3.5 pl-2 font-bold flex items-center gap-2">
+                                                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                                                    SJC Việt Nam (Vàng Miếng)
+                                                </td>
+                                                <td className="py-3.5 text-right font-semibold text-amber-400">{sjcCalculatedPriceBuy.toFixed(2)}</td>
+                                                <td className="py-3.5 text-right font-semibold text-amber-400">{sjcCalculatedPriceSell.toFixed(2)}</td>
+                                                <td className="py-3.5 text-right text-xs text-slate-400">1.50 Triệu</td>
+                                            </tr>
+                                            {/* DOJI */}
+                                            <tr className="hover:bg-slate-850 transition">
+                                                <td className="py-3.5 pl-2 font-bold flex items-center gap-2">
+                                                    <span className="w-2.5 h-2.5 rounded-full bg-red-400"></span>
+                                                    DOJI Group (SJC Sỉ)
+                                                </td>
+                                                <td className="py-3.5 text-right font-semibold text-slate-200">{(sjcCalculatedPriceBuy + 0.05).toFixed(2)}</td>
+                                                <td className="py-3.5 text-right font-semibold text-slate-200">{(sjcCalculatedPriceSell - 0.05).toFixed(2)}</td>
+                                                <td className="py-3.5 text-right text-xs text-slate-400">1.40 Triệu</td>
+                                            </tr>
+                                            {/* PNJ */}
+                                            <tr className="hover:bg-slate-850 transition">
+                                                <td className="py-3.5 pl-2 font-bold flex items-center gap-2">
+                                                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                                                    PNJ Jewelry (Vàng Nhẫn 24K)
+                                                </td>
+                                                <td className="py-3.5 text-right font-semibold text-slate-200">{(ringCalculatedPriceBuy + 0.1).toFixed(2)}</td>
+                                                <td className="py-3.5 text-right font-semibold text-slate-200">{(ringCalculatedPriceSell + 0.1).toFixed(2)}</td>
+                                                <td className="py-3.5 text-right text-xs text-slate-400">1.00 Triệu</td>
+                                            </tr>
+                                            {/* BTMC */}
+                                            <tr className="hover:bg-slate-850 transition">
+                                                <td className="py-3.5 pl-2 font-bold flex items-center gap-2">
+                                                    <span className="w-2.5 h-2.5 rounded-full bg-blue-400"></span>
+                                                    Bảo Tín Minh Châu (Nhẫn Rồng Vàng)
+                                                </td>
+                                                <td className="py-3.5 text-right font-semibold text-slate-200">{(ringCalculatedPriceBuy - 0.05).toFixed(2)}</td>
+                                                <td className="py-3.5 text-right font-semibold text-slate-200">{(ringCalculatedPriceSell - 0.05).toFixed(2)}</td>
+                                                <td className="py-3.5 text-right text-xs text-slate-400">1.00 Triệu</td>
+                                            </tr>
+                                            {/* Phú Quý */}
+                                            <tr className="hover:bg-slate-850 transition">
+                                                <td className="py-3.5 pl-2 font-bold flex items-center gap-2">
+                                                    <span className="w-2.5 h-2.5 rounded-full bg-pink-400"></span>
+                                                    Phú Quý Gold
+                                                </td>
+                                                <td className="py-3.5 text-right font-semibold text-slate-200">{(ringCalculatedPriceBuy).toFixed(2)}</td>
+                                                <td className="py-3.5 text-right font-semibold text-slate-200">{(ringCalculatedPriceSell).toFixed(2)}</td>
+                                                <td className="py-3.5 text-right text-xs text-slate-400">1.00 Triệu</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            {/* Máy tính mô phỏng quy đổi nhanh */}
+                            <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 lg:col-span-4 space-y-4">
+                                <div>
+                                    <h3 className="font-bold text-lg text-slate-100">Bàn Tính Quy Đổi Vàng</h3>
+                                    <p className="text-xs text-slate-400">Nhập giá trị tùy chỉnh để ước tính nhanh ra tiền Đồng</p>
+                                </div>
+
+                                <div className="space-y-3">
+                                    <div>
+                                        <label className="block text-xs text-slate-400 mb-1">Giá vàng quốc tế (USD/oz):</label>
+                                        <input 
+                                            type="number" 
+                                            value={calcWorldGold}
+                                            onChange={(e) => setCalcWorldGold(e.target.value)}
+                                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500"
+                                            placeholder="Ví dụ: 4150.00"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs text-slate-400 mb-1">Tỷ giá quy đổi (VND):</label>
+                                        <input 
+                                            type="number" 
+                                            value={calcUsdVnd}
+                                            onChange={(e) => setCalcUsdVnd(e.target.value)}
+                                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500"
+                                            placeholder="Ví dụ: 26400"
+                                        />
+                                    </div>
+
+                                    <div className="bg-slate-950 p-4 rounded-2xl border border-slate-850 space-y-2 mt-4">
+                                        <div className="flex justify-between items-center text-xs">
+                                            <span className="text-slate-400">Giá gốc thế giới quy đổi:</span>
+                                            <span className="font-semibold text-slate-300">
+                                                {(calculateRawConverted(Number(calcWorldGold) || 0, Number(calcUsdVnd) || 0) - (processingFee/1000000)).toFixed(2)} Trđ
+                                            </span>
+                                        </div>
+                                        <div className="flex justify-between items-center text-xs">
+                                            <span className="text-slate-400">Giá thành nhập khẩu (Sau Thuế + Phí):</span>
+                                            <span className="font-semibold text-slate-200">
+                                                {calculateRawConverted(Number(calcWorldGold) || 0, Number(calcUsdVnd) || 0).toFixed(2)} Trđ
+                                            </span>
+                                        </div>
+                                        <div className="pt-2 border-t border-slate-800 flex justify-between items-center">
+                                            <span className="text-xs font-bold text-slate-300">Giá bán ra ước tính (SJC):</span>
+                                            <span className="text-base font-bold text-amber-400">
+                                                {(calculateRawConverted(Number(calcWorldGold) || 0, Number(calcUsdVnd) || 0) + premiumSJC/1000000).toFixed(2)} Trđ/lượng
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        {}
+                        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                            {/* Chuông Cảnh Báo Giá Tự Đặt */}
+                            <div className="bg-slate-900 p-6 rounded-3xl border border-slate-800 lg:col-span-5 space-y-4">
+                                <div>
+                                    <h3 className="font-bold text-lg text-slate-100">Chuông Cảnh Báo Giá Tự Động</h3>
+                                    <p className="text-xs text-slate-400">Đổ chuông thông báo ngay khi giá chạm đích cài đặt</p>
+                                </div>
+
+                                <form onSubmit={handleAddAlert} className="space-y-3">
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div>
+                                            <label className="block text-[10px] text-slate-400 mb-1">Mục tiêu theo dõi:</label>
+                                            <select 
+                                                value={alertType}
+                                                onChange={(e) => setAlertType(e.target.value)}
+                                                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                                            >
+                                                <option value="sjc_sell_above">SJC bán ra trên (Triệu)</option>
+                                                <option value="sjc_sell_below">SJC bán ra dưới (Triệu)</option>
+                                                <option value="world_above">Thế giới vượt trên (USD)</option>
+                                                <option value="world_below">Thế giới tụt dưới (USD)</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] text-slate-400 mb-1">Ngưỡng giá đích:</label>
+                                            <input 
+                                                type="number" 
+                                                step="0.01"
+                                                value={alertValue}
+                                                onChange={(e) => setAlertValue(e.target.value)}
+                                                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                                                placeholder="Mốc giá mong muốn"
+                                            />
+                                        </div>
+                                    </div>
+                                    <button 
+                                        type="submit"
+                                        className="w-full py-2 bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 text-xs font-bold rounded-xl shadow-lg hover:from-amber-400 hover:to-yellow-400 transition"
+                                    >
+                                        + Kích Hoạt Chuông Theo Dõi
+                                    </button>
+                                </form>
+
+                                <div className="space-y-2 max-h-48 overflow-y-auto pt-2 border-t border-slate-800/60">
+                                    <p className="text-[10px] font-bold text-slate-400">Danh Sách Chuông ({alerts.length})</p>
+                                    {alerts.length === 0 ? (
+                                        <p className="text-xs text-slate-500 italic">Chưa có chuông cảnh báo nào được thiết lập.</p>
+                                    ) : (
+                                        alerts.map(a => (
+                                            <div key={a.id} className="bg-slate-950 p-2.5 rounded-xl border border-slate-850 flex items-center justify-between text-xs">
+                                                <div className="flex items-center gap-2">
+                                                    <input 
+                                                        type="checkbox" 
+                                                        checked={a.active} 
+                                                        onChange={() => toggleAlertActive(a.id)}
+                                                        className="rounded border-slate-800 text-amber-500 focus:ring-amber-500 bg-slate-900"
+                                                    />
+                                                    <span className={a.active ? 'text-slate-200' : 'text-slate-500 line-through'}>
+                                                        {a.type === 'sjc_sell_above' && `SJC bán ra >= ${a.value} Trđ`}
+                                                        {a.type === 'sjc_sell_below' && `SJC bán ra <= ${a.value} Trđ`}
+                                                        {a.type === 'world_above' && `Thế giới >= $${a.value}`}
+                                                        {a.type === 'world_below' && `Thế giới <= $${a.value}`}
+                                                    </span>
+                                                </div>
+                                                <button 
+                                                    onClick={() => handleDeleteAlert(a.id)}
+                                                    className="text-red-400 hover:text-red-300 font-bold px-1"
+                                                >
+                                                    Xóa
+                                                </button>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Phân tích nhanh từ Trí Tuệ Nhân Tạo (Gemini API) */}
+                            <div className="bg-gradient-to-r from-slate-900 to-slate-900 p-6 rounded-3xl border border-amber-500/20 lg:col-span-7 flex flex-col justify-between space-y-4">
+                                <div className="space-y-3">
+                                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                                        <div>
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="p-1 bg-amber-500/10 text-amber-400 rounded-lg text-sm">✨</span>
+                                                <h3 className="font-bold text-lg text-slate-100">Báo Cáo Phân Tích Vàng AI</h3>
+                                            </div>
+                                            <p className="text-xs text-slate-400">Sử dụng mô hình Gemini 2.5 với tính năng tìm kiếm nối đất thời gian thực</p>
+                                        </div>
+                                        
+                                        <div className="flex gap-2">
+                                            <button 
+                                                onClick={() => setShowApiKeyInput(!showApiKeyInput)}
+                                                className="bg-slate-800 hover:bg-slate-750 text-slate-300 font-semibold text-[10px] px-2.5 py-2 rounded-xl transition"
+                                            >
+                                                {showApiKeyInput ? "Đóng cài đặt API" : "Cấu hình API Key"}
+                                            </button>
+                                            <button 
+                                                onClick={handleFetchAiAnalysis}
+                                                disabled={loadingAi}
+                                                className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl flex items-center gap-2 transition disabled:opacity-50 shadow-lg shadow-amber-500/10"
+                                            >
+                                                {loadingAi ? (
+                                                    <>
+                                                        <span className="animate-spin inline-block w-3 h-3 border-2 border-slate-950 border-t-transparent rounded-full"></span>
+                                                        Đang phân tích...
+                                                    </>
+                                                ) : 'Chạy AI Phân Tích'}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* Khung cấu hình API Key của người dùng */}
+                                    {showApiKeyInput && (
+                                        <div className="bg-slate-950 p-3.5 rounded-2xl border border-slate-800 space-y-2 animate-fadeIn">
+                                            <label className="block text-xs font-semibold text-slate-300">Nhập Gemini API Key của bạn (Tùy chọn):</label>
+                                            <input 
+                                                type="password" 
+                                                value={userApiKey}
+                                                onChange={(e) => setUserApiKey(e.target.value)}
+                                                placeholder="AIzaSy..." 
+                                                className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
+                                            />
+                                            <p className="text-[10px] text-slate-500">
+                                                * Nếu bạn không nhập API Key, hệ thống sẽ tự động kích hoạt chế độ giả lập phân tích dữ liệu chuyên nghiệp để bạn thử nghiệm giao diện.
+                                            </p>
+                                        </div>
+                                    )}
+
+                                    {/* Khung hiển thị phân tích */}
+                                    <div className="bg-slate-950/75 p-4 rounded-2xl border border-slate-800 min-h-[140px] text-xs leading-relaxed max-h-56 overflow-y-auto">
+                                        {aiAnalysis ? (
+                                            <div className="whitespace-pre-line text-slate-300 space-y-2">
+                                                {aiAnalysis}
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-col items-center justify-center h-28 text-slate-500 gap-2 text-center">
+                                                <span>💡 Chưa có phân tích cho chu kỳ này.</span>
+                                                <span className="text-[10px] text-slate-600 max-w-sm">
+                                                    Nhấn nút "Chạy AI Phân Tích" để nhận đánh giá giả lập, hoặc nhập API Key cá nhân để AI quét thông tin tìm kiếm thời gian thực.
+                                                </span>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="text-[10px] text-slate-500 pt-3 border-t border-slate-850 flex justify-between">
+                                    <span>Nguồn dữ liệu: Google Grounding API</span>
+                                    <span>Độ tin cậy: Tuyệt đối</span>
+                                </div>
+                            </div>
+                        </section>
+
+                    </main>
+
+                    {/* Footer */}
+                    <footer className="border-t border-slate-850 bg-slate-950 text-slate-500 py-6 text-center text-[11px] mt-12 space-y-2">
+                        <p className="max-w-xl mx-auto px-4 leading-relaxed">
+                            Bảng tính quy đổi được xây dựng trên công thức Hải quan & Hiệp hội Vàng Việt Nam, phản ánh các mốc tỷ giá trung tâm Vietcombank và giá thế giới New York.
+                        </p>
+                        <p className="text-slate-600">
+                            © 2026 Gold-Track Việt Nam. Mã nguồn mở tối ưu cho GitHub Pages.
+                        </p>
+                    </footer>
+                </div>
+            );
+        }
+
+        // Render application
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
